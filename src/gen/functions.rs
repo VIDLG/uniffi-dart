@@ -44,19 +44,24 @@ pub fn generate_function(func: &Function, type_helper: &dyn TypeHelperRenderer) 
         if func.is_async() { None } else { Some(quote!($call_status)) },
         None,
     );
+    // Whether any argument takes the borrowed `&[u8]` path, whose native copy
+    // must be freed after the call (see `wrap_ffi_call_stmt`).
+    let has_borrowed = DartCodeOracle::any_borrowed_bytes(&func.arguments());
 
     // Use centralized callback-aware argument lowering
     if func.is_async() {
         quote!(
             Future<$ret> $(DartCodeOracle::fn_name(func.name()))($args) {
-                return uniffiRustCallAsync(
-                  () => $(&call),
-                  $(DartCodeOracle::async_poll(func, type_helper.get_ci())),
-                  $(DartCodeOracle::async_complete(func, type_helper.get_ci())),
-                  $(DartCodeOracle::async_free(func, type_helper.get_ci())),
-                  $lifter,
-                  $error_handler,
-                );
+                $(DartCodeOracle::wrap_ffi_call_stmt(has_borrowed, true, quote!(
+                    uniffiRustCallAsync(
+                      () => $(&call),
+                      $(DartCodeOracle::async_poll(func, type_helper.get_ci())),
+                      $(DartCodeOracle::async_complete(func, type_helper.get_ci())),
+                      $(DartCodeOracle::async_free(func, type_helper.get_ci())),
+                      $lifter,
+                      $error_handler,
+                    )
+                )))
             }
         )
     } else {
@@ -78,7 +83,7 @@ pub fn generate_function(func: &Function, type_helper: &dyn TypeHelperRenderer) 
         };
         quote!(
             $ret $(DartCodeOracle::fn_name(func.name()))($args) {
-                return $call;
+                $(DartCodeOracle::wrap_ffi_call_stmt(has_borrowed, false, call))
             }
         )
     }
